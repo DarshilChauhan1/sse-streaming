@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat Stream Test Client</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            line-height: 1.6;
+        }
+        
+        .container {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        
+        .input-section {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        
+        #promptInput {
+            width: 100%;
+            min-height: 100px;
+            padding: 10px;
+            border: 2px solid #ddd;
+            border-radius: 5px;
+            resize: vertical;
+            font-family: inherit;
+        }
+        
+        .button-group {
+            display: flex;
+            gap: 10px;
+        }
+        
+        button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        
+        #startStream {
+            background-color: #007bff;
+            color: white;
+        }
+        
+        #startStream:hover {
+            background-color: #0056b3;
+        }
+        
+        #startStream:disabled {
+            background-color: #6c757d;
+            cursor: not-allowed;
+        }
+        
+        #stopStream {
+            background-color: #dc3545;
+            color: white;
+        }
+        
+        #stopStream:hover {
+            background-color: #c82333;
+        }
+        
+        #clearResponse {
+            background-color: #6c757d;
+            color: white;
+        }
+        
+        .status {
+            padding: 10px;
+            border-radius: 5px;
+            margin-bottom: 10px;
+        }
+        
+        .status.connected {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        
+        .status.error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        
+        .status.streaming {
+            background-color: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+        
+        #response {
+            min-height: 200px;
+            max-height: 400px;
+            overflow-y: auto;
+            padding: 15px;
+            border: 2px solid #ddd;
+            border-radius: 5px;
+            white-space: pre-wrap;
+            background-color: #f8f9fa;
+            font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+        }
+        
+        .metadata {
+            background-color: #e9ecef;
+            padding: 10px;
+            border-radius: 5px;
+            margin-top: 10px;
+            font-size: 12px;
+            color: #6c757d;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Chat Stream Test Client</h1>
+        
+        <div class="input-section">
+            <label for="promptInput"><strong>Enter your prompt:</strong></label>
+            <textarea 
+                id="promptInput" 
+                placeholder="Ask me anything..."
+            >What is artificial intelligence and how does it work?</textarea>
+            
+            <div class="button-group">
+                <button id="startStream">Start Stream</button>
+                <button id="stopStream" disabled>Stop Stream</button>
+                <button id="clearResponse">Clear Response</button>
+            </div>
+        </div>
+        
+        <div id="status" class="status" style="display: none;"></div>
+        
+        <div>
+            <h3>Response:</h3>
+            <div id="response"></div>
+            <div id="metadata" class="metadata" style="display: none;"></div>
+        </div>
+    </div>
+
+    <script>
+        let eventSource = null;
+        let responseContent = '';
+        let streamStartTime = null;
+        let chunkCount = 0;
+
+        const promptInput = document.getElementById('promptInput');
+        const startButton = document.getElementById('startStream');
+        const stopButton = document.getElementById('stopStream');
+        const clearButton = document.getElementById('clearResponse');
+        const statusDiv = document.getElementById('status');
+        const responseDiv = document.getElementById('response');
+        const metadataDiv = document.getElementById('metadata');
+
+        function showStatus(message, type = 'connected') {
+            statusDiv.textContent = message;
+            statusDiv.className = `status ${type}`;
+            statusDiv.style.display = 'block';
+        }
+
+        function hideStatus() {
+            statusDiv.style.display = 'none';
+        }
+
+        function updateMetadata(streamInfo) {
+            const elapsed = streamStartTime ? Date.now() - streamStartTime : 0;
+            metadataDiv.innerHTML = `
+                <strong>Stream Info:</strong><br>
+                Stream ID: ${streamInfo.id || 'N/A'}<br>
+                Chunks received: ${chunkCount}<br>
+                Elapsed time: ${elapsed}ms<br>
+                Status: ${streamInfo.finished ? `Finished (${streamInfo.finishReason})` : 'Streaming...'}<br>
+                Created at: ${streamInfo.createdAt ? new Date(streamInfo.createdAt * 1000).toLocaleString() : 'N/A'}
+            `;
+            metadataDiv.style.display = 'block';
+        }
+
+        function startStream() {
+            const prompt = promptInput.value.trim();
+            
+            if (!prompt) {
+                alert('Please enter a prompt');
+                return;
+            }
+
+            // Reset state
+            responseContent = '';
+            chunkCount = 0;
+            streamStartTime = Date.now();
+            responseDiv.textContent = '';
+            metadataDiv.style.display = 'none';
+
+            // Update UI
+            startButton.disabled = true;
+            stopButton.disabled = false;
+            promptInput.disabled = true;
+
+            // Construct URL
+            const encodedPrompt = encodeURIComponent(prompt);
+            const url = `http://localhost:3000/chat/stream?prompt=${encodedPrompt}`;
+
+            showStatus('Connecting to stream...', 'streaming');
+
+            // Create EventSource
+            eventSource = new EventSource(url);
+
+            eventSource.onopen = function(event) {
+                showStatus('Connected! Streaming response...', 'streaming');
+                console.log('EventSource connected', event);
+            };
+
+            eventSource.onmessage = function(event) {
+                try {
+                    console.log('Raw event data:', event.data);
+                    const data = JSON.parse(event.data)
+                    console.log('Raw event data:', event.data);
+                    console.log('Received chunk:', data);
+                    
+                    if (data.error) {
+                        throw new Error(data.error);
+                    }
+
+                    chunkCount++;
+                    
+                    if (data.data) {
+                        responseContent += data.data;
+                        responseDiv.textContent = responseContent;
+                        responseDiv.scrollTop = responseDiv.scrollHeight;
+                    }
+
+                    updateMetadata(data);
+
+                    if (data.finished) {
+                        showStatus(`Stream completed! Reason: ${data.finishReason}`, 'connected');
+                        stopStream();
+                    }
+                } catch (error) {
+                    console.error('Error parsing message:', error);
+                    showStatus(`Error: ${error.message}`, 'error');
+                    stopStream();
+                }
+            };
+
+            eventSource.onerror = function(event) {
+                console.error('EventSource error:', event);
+                showStatus('Connection error. Please check if the server is running on port 3000.', 'error');
+                stopStream();
+            };
+
+            // Handle specific event types
+            eventSource.addEventListener('completion', function(event) {
+                console.log('Stream completed:', event.data);
+                showStatus('Stream completed successfully!', 'connected');
+            });
+
+            eventSource.addEventListener('error', function(event) {
+                try {
+                    const errorData = JSON.parse(event.data);
+                    console.error('Stream error:', errorData);
+                    showStatus(`Error: ${errorData.error} (${errorData.code})`, 'error');
+                } catch (e) {
+                    showStatus('An unknown error occurred', 'error');
+                }
+                stopStream();
+            });
+        }
+
+        function stopStream() {
+            if (eventSource) {
+                eventSource.close();
+                eventSource = null;
+            }
+
+            startButton.disabled = false;
+            stopButton.disabled = true;
+            promptInput.disabled = false;
+
+            if (responseContent) {
+                showStatus('Stream stopped', 'connected');
+            } else {
+                hideStatus();
+            }
+        }
+
+        function clearResponse() {
+            responseContent = '';
+            chunkCount = 0;
+            streamStartTime = null;
+            responseDiv.textContent = '';
+            metadataDiv.style.display = 'none';
+            hideStatus();
+        }
+
+        // Event listeners
+        startButton.addEventListener('click', startStream);
+        stopButton.addEventListener('click', stopStream);
+        clearButton.addEventListener('click', clearResponse);
+
+        // Allow Enter key to start stream (with Ctrl/Cmd)
+        promptInput.addEventListener('keydown', function(e) {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                if (!startButton.disabled) {
+                    startStream();
+                }
+            }
+        });
+
+        // Cleanup on page unload
+        window.addEventListener('beforeunload', function() {
+            if (eventSource) {
+                eventSource.close();
+            }
+        });
+    </script>
+</body>
+</html>
